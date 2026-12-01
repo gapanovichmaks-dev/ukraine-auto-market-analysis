@@ -158,7 +158,7 @@
 
 ## 7. Дані, методологія та контроль якості (SQL ↔ Python ↔ Excel)
 
-* **Джерело:** Єдиний державний вебпортал відкритих даних (`data.gov.ua`) — [Відомості про транспортні засоби та їх власників (МВС України)](https://data.gov.ua/dataset/06779371-308f-42d7-895f-5a698330b7f0), 5 річних CSV (2021–2025).
+* **Джерело:** Єдиний державний вебпортал відкритих даних (`data.gov.ua`) — [Відомості про транспортні засоби та їх власників (МВС України)](https://data.gov.ua/dataset/06779371-308f-42d7-895e-5a39833375f0), 5 річних CSV (2021–2025).
 * **Воронка очищення:** `10 646 395` сирих записів → `8 767 530` легкових авто (`kind = 'ЛЕГКОВИЙ'`) → відфільтровано `2 120 076` нерелевантних записів (технічні операції поза 8 цільовими кодами, встановлення ГБО, вибракування, невалідні дати/марки чи рік випуску поза `1950–2026`) → **`6 647 454` чистих угод** (перевірка на дублі виконується на етапі QA у [`sql/06_data_quality_checks.sql`](sql/06_data_quality_checks.sql)). Опис кодів операцій — у [`docs/data_dictionary.md`](docs/data_dictionary.md).
 * **Коди регіонів (КОАТУУ):** у SQL (`LPAD(TRIM(reg_addr_koatuu), 10, '0')`) і Python (`dtype=str` + `.str.zfill(10)`) збережено ведучі нулі (`01` АР Крим, `05` Вінницька, `07` Волинська).
 * **Звірка SQL ↔ Python та інтеграція з Excel:** автоматична звірка **27 регіонів** виконується між `SQL` ([`docs/sql_region_reference.csv`](docs/sql_region_reference.csv)) і `Python` ([`src/pipeline/validate.py`](src/pipeline/validate.py)) за `total_deals`, `target_sto_deals` і `ev_deals`, а також валідуються 17-значні VIN (`4 235 688` унікальних авто). Книга [`excel/data_audit_and_scenarios.xlsx`](excel/data_audit_and_scenarios.xlsx) генерується скриптом [`src/pipeline/export_excel.py`](src/pipeline/export_excel.py), програмно підтягує ці ж еталонні SQL-значення та містить інтерактивний перемикач сценаріїв (`INDEX/MATCH` у `Assumptions!B2`), який динамічно перераховує `Composite_Score` та `STO_Tier` на аркуші `Regional_Model`.
@@ -230,7 +230,7 @@ ukraine-auto-market-analysis/
 
 ### Як відтворити проєкт локально
 
-1. **Сирі дані:** завантажте річні CSV за 2021–2025 рр. із [data.gov.ua](https://data.gov.ua/dataset/06779371-308f-42d7-895f-5a698330b7f0) та помістіть файли `2021.csv`–`2025.csv` у `raw_data/`.
+1. **Сирі дані:** завантажте річні CSV за 2021–2025 рр. із [data.gov.ua](https://data.gov.ua/dataset/06779371-308f-42d7-895e-5a39833375f0) та помістіть файли `2021.csv`–`2025.csv` у `raw_data/`.
 2. **MySQL-шар (опціонально):** увімкніть `local_infile`, оновіть шлях у `sql/01_create_tables_and_load.sql` та послідовно виконайте `sql/01`–`sql/06`.
 3. **Python-пайплайн, тести, Excel та аналітика:**
    ```bash
