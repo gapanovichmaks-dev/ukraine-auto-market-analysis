@@ -1,0 +1,11 @@
+raw_data/
+data/
+*.csv
+!docs/sql_region_reference.csv
+*.parquet
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.vscode/
+.idea/
