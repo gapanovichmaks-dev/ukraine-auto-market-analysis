@@ -1,0 +1,6 @@
+model,mape_2025_full_pct,mae_2025_full_pp,mape_jan_nov_2025_pct,mae_jan_nov_2025_pp
+Naive (Dec 2024 constant),21.16,3.17,16.78,1.78
+Seasonal Naive (2024 same month),43.23,5.19,40.86,3.98
+Linear Trend (Holdout 2025),20.49,3.08,16.28,1.74
+Logit + Fourier Seasonality (Holdout 2025),8.34,1.53,4.23,0.37
+Logit + Fourier Seasonality (Rolling 1-step),8.38,1.54,4.26,0.39
