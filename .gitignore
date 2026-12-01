@@ -2,6 +2,7 @@ raw_data/
 data/
 *.csv
 !docs/sql_region_reference.csv
+!reports/*.csv
 *.parquet
 __pycache__/
 *.py[cod]
