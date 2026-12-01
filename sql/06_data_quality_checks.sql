@@ -54,3 +54,16 @@ SELECT
     COUNT(vin_clean) AS valid_vin_deals,
     COUNT(DISTINCT vin_clean) AS unique_valid_vins
 FROM fact_registrations;
+
+-- 6. Еталонна вигрузка по 27 регіонах для автоматичної звірки SQL <-> Python (docs/sql_region_reference.csv)
+SELECT 
+    f.region_code,
+    r.region_name,
+    COUNT(*) AS total_deals,
+    SUM(CASE WHEN f.car_age_at_deal BETWEEN 8 AND 15 THEN 1 ELSE 0 END) AS target_sto_deals,
+    SUM(CASE WHEN f.fuel_id = 4 THEN 1 ELSE 0 END) AS ev_deals
+FROM fact_registrations f
+INNER JOIN dim_regions r ON f.region_code = r.region_code
+WHERE f.region_code <> '00'
+GROUP BY f.region_code, r.region_name
+ORDER BY total_deals DESC;

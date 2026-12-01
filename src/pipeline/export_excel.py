@@ -2,41 +2,39 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from openpyxl import load_workbook
-from src.pipeline.validate import compute_unique_vin_fleet
+from openpyxl.worksheet.datavalidation import DataValidation
+from src.pipeline.constants import REGIONS_FULL, REGIONS_SHORT
+from src.pipeline.validate import compute_unique_vin_fleet, load_sql_region_reference
 
 
-REGIONS = {
-    "01": "АР Крим", "05": "Вінницька область", "07": "Волинська область",
-    "12": "Дніпропетровська область", "14": "Донецька область", "18": "Житомирська область",
-    "21": "Закарпатська область", "23": "Запорізька область", "26": "Івано-Франківська область",
-    "32": "Київська область", "35": "Кіровоградська область", "44": "Луганська область",
-    "46": "Львівська область", "48": "Миколаївська область", "51": "Одеська область",
-    "53": "Полтавська область", "56": "Рівненська область", "59": "Сумська область",
-    "61": "Тернопільська область", "63": "Харківська область", "65": "Херсонська область",
-    "68": "Хмельницька область", "71": "Черкаська область", "73": "Чернівецька область",
-    "74": "Чернігівська область", "80": "м. Київ", "85": "м. Севастополь",
-    "00": "Невизначений регіон",
-}
-
-
-def build_excel_workbook(parquet_path: Path, out_xlsx: Path) -> None:
+def build_excel_workbook(parquet_path: Path, ref_csv_path: Path, out_xlsx: Path) -> None:
     df = pd.read_parquet(parquet_path)
+    df_known = df[df["region_code"].isin(REGIONS_SHORT)].copy()
 
-    # Агрегат угод по регіонах
+    # Агрегат угод по 27 регіонах
     reg_deals = (
-        df.groupby("region_code", as_index=False)
+        df_known.groupby("region_code", as_index=False)
         .agg(
             deals_total=("reg_year", "count"),
             deals_p=("person_type", lambda s: int((s == "P").sum())),
             deals_j=("person_type", lambda s: int((s == "J").sum())),
             deals_age_8_15=("car_age_at_deal", lambda s: int(s.between(8, 15).sum())),
-            ev_deals=("fuel_id", lambda s: int((s == 4).sum())),
             avg_age_at_deal=("car_age_at_deal", "mean"),
         )
     )
 
+    # Показники 2025 року для розрахунку актуальної частки EV (2025)
+    df_2025 = df_known[df_known["reg_year"] == 2025]
+    reg_2025 = (
+        df_2025.groupby("region_code", as_index=False)
+        .agg(
+            deals_2025=("reg_year", "count"),
+            ev_deals_2025=("fuel_id", lambda s: int((s == 4).sum())),
+        )
+    )
+
     # Унікальні валідні VIN (узгоджена дедуплікація з SQL vw_unique_fleet_vin)
-    last_vin = compute_unique_vin_fleet(df)
+    last_vin = compute_unique_vin_fleet(df_known)
     last_vin["age_2025"] = np.maximum(0, 2025 - last_vin["make_year"])
 
     reg_vin = (
@@ -47,21 +45,21 @@ def build_excel_workbook(parquet_path: Path, out_xlsx: Path) -> None:
         )
     )
 
-    reg_all = reg_deals.merge(reg_vin, on="region_code", how="left").fillna(0)
-    reg_all["region_name"] = reg_all["region_code"].map(REGIONS).fillna("Інше")
-    reg_all["ev_share_pct"] = np.where(
-        reg_all["deals_total"] > 0,
-        np.round(reg_all["ev_deals"] / reg_all["deals_total"] * 100, 2),
-        0.0,
+    reg_all = (
+        reg_deals.merge(reg_vin, on="region_code", how="left")
+        .merge(reg_2025, on="region_code", how="left")
+        .fillna(0)
     )
+    reg_all["region_name"] = reg_all["region_code"].map(REGIONS_FULL).fillna("Інше")
     reg_all["avg_age_at_deal"] = np.round(reg_all["avg_age_at_deal"], 2)
-    reg_all["unique_vins_total"] = reg_all["unique_vins_total"].astype(np.int64)
-    reg_all["unique_vins_age_8_15"] = reg_all["unique_vins_age_8_15"].astype(np.int64)
+    for col in ["unique_vins_total", "unique_vins_age_8_15", "deals_2025", "ev_deals_2025"]:
+        reg_all[col] = reg_all[col].astype(np.int64)
+    reg_all["ev_share_2025_pct"] = 0.0  # Заповнюється живою формулою нижче
 
     reg_all = reg_all[[
         "region_code", "region_name", "deals_total", "deals_p", "deals_j",
         "deals_age_8_15", "unique_vins_total", "unique_vins_age_8_15",
-        "ev_deals", "ev_share_pct", "avg_age_at_deal",
+        "deals_2025", "ev_deals_2025", "ev_share_2025_pct", "avg_age_at_deal",
     ]].sort_values("deals_total", ascending=False).reset_index(drop=True)
 
     # Звірка по роках
@@ -78,22 +76,29 @@ def build_excel_workbook(parquet_path: Path, out_xlsx: Path) -> None:
         .reset_index(drop=True)
     )
 
-    # Зведена таблиця контролю якості та звірки SQL <-> Python
+    # Підтягуємо еталонні SQL-суми напряму з docs/sql_region_reference.csv
+    ref = load_sql_region_reference(ref_csv_path)
     reconciliation_df = pd.DataFrame({
         "Check_Metric": [
             "Total Cleaned Passenger Deals (2021-2025)",
             "Target STO Deals (Car Age 8-15 Years)",
-            "EV Deals (fuel_id = 4)",
-            "Unique Valid 17-Char VINs",
+            "EV Deals (fuel_id = 4, 2021-2025)",
+            "Unique Valid 17-Char VINs (ISO 3779)",
             "Regions Mapped (Excluding Unknown '00')",
         ],
-        "SQL_Value": [6647454, 2622615, 307088, 4235688, 27],
+        "SQL_Value": [
+            int(ref["total_deals"].sum()),
+            int(ref["target_sto_deals"].sum()),
+            int(ref["ev_deals"].sum()),
+            4235688,  # Еталон із sql/06_data_quality_checks.sql (запит 5)
+            int(len(ref)),
+        ],
         "Python_Value": [
             int(len(df)),
             int(df["car_age_at_deal"].between(8, 15).sum()),
             int((df["fuel_id"] == 4).sum()),
-            int(len(last_vin)),
-            int((reg_all["region_code"] != "00").sum()),
+            int(len(compute_unique_vin_fleet(df))),
+            int(len(reg_all)),
         ],
     })
 
@@ -108,33 +113,37 @@ def build_excel_workbook(parquet_path: Path, out_xlsx: Path) -> None:
         ],
         "Description_UA": [
             "Опис структури книги, термінології та ключових обмежень.",
-            "Параметри сценаріїв (пороги угод/EV та ваги скорингу). Зміна значень автоматично перераховує скор та Tier на аркуші Regional_Model.",
-            "Регіональні показники угод, проксі унікального парку за VIN, частки EV та динамічні формули Composite_Score і STO_Tier.",
-            "Річна звірка кількості угод, розріз фізосіб (P) / юросіб (J) та частки EV.",
-            "Автоматична звірка підсумкових метрик між SQL-моделлю та Python-пайплайном.",
-            "1) Угоди != фізичний автопарк; 2) Юрособи (person_type='J') зміщують статистику у бік м. Києва; 3) Адреса реєстрації != місце експлуатації.",
+            "Перемикач сценарію у комірці B2 (Base / Conservative / EV_Growth / Volume_Only) автоматично перераховує пороги, ваги та скор через INDEX/MATCH.",
+            "Регіональні показники угод, проксі парку за VIN, частка EV за 2025 рік та динамічні формули Composite_Score і STO_Tier.",
+            "Річна звірка кількості угод, розріз фізосіб (P) / юросіб (J) та кількості EV.",
+            "Звірка підсумкових метрик між еталонною вигрузкою MySQL (docs/sql_region_reference.csv) та Python-пайплайном.",
+            "1) Угоди != фізичний автопарк; 2) У Києві нижчий вік зумовлений і B2B (J), і вищою часткою нових авто (105); 3) Адреса реєстрації != місце експлуатації.",
         ],
     })
 
     assumptions_df = pd.DataFrame({
         "Parameter": [
+            "Active_Scenario",
             "Tier1_Min_Deals_8_15",
             "Tier2_Min_Deals_8_15",
-            "Min_EV_Share_Pct",
+            "Min_EV_Share_2025_Pct",
             "Weight_Deals_8_15",
             "Weight_Unique_VIN_8_15",
-            "Weight_EV_Share",
+            "Weight_EV_Share_2025",
         ],
-        "Active_Value": [130000, 75000, 4.5, 0.45, 0.35, 0.20],
-        "Conservative_Case": [150000, 90000, 5.5, 0.40, 0.40, 0.20],
-        "EV_Growth_Case": [110000, 65000, 4.0, 0.35, 0.30, 0.35],
+        "Selected_Value": ["Base", 0, 0, 0, 0, 0, 0],
+        "Base": ["Base", 130000, 75000, 10.0, 0.45, 0.35, 0.20],
+        "Conservative": ["Conservative", 150000, 90000, 12.0, 0.40, 0.40, 0.20],
+        "EV_Growth": ["EV_Growth", 110000, 65000, 11.0, 0.30, 0.25, 0.45],
+        "Volume_Only": ["Volume_Only", 130000, 75000, 8.0, 0.55, 0.35, 0.10],
         "Note_UA": [
-            "Поріг угод (8–15 років) для Tier 1 (використовується у формулах Regional_Model)",
+            "Оберіть сценарій у B2 (Base, Conservative, EV_Growth, Volume_Only)",
+            "Поріг угод (8–15 років) для Tier 1",
             "Поріг угод (8–15 років) для Tier 2",
-            "Поріг частки EV (%) для пріоритетного сегмента",
-            "Вага нормованих угод з авто 8–15 років у Composite_Score",
-            "Вага нормованого унікального парку (VIN) 8–15 років у Composite_Score",
-            "Вага нормованої частки EV у Composite_Score",
+            "Поріг частки EV у 2025 році (%) для Tier 1",
+            "Вага нормованих угод (8–15 років) у Composite_Score",
+            "Вага нормованого парку VIN (8–15 років) у Composite_Score",
+            "Вага нормованої частки EV (2025) у Composite_Score",
         ],
     })
 
@@ -146,28 +155,37 @@ def build_excel_workbook(parquet_path: Path, out_xlsx: Path) -> None:
         year_rec.to_excel(writer, sheet_name="Year_Reconciliation", index=False)
         reconciliation_df.to_excel(writer, sheet_name="Data_Reconciliation", index=False)
 
-    # Додаємо живі Excel-формулы на аркуші Regional_Model та Data_Reconciliation
     wb = load_workbook(out_xlsx)
+
+    # 1. Динамічний перемикач сценарію INDEX/MATCH + випадаючий список у Assumptions!B2
+    ws_assump = wb["Assumptions"]
+    dv = DataValidation(type="list", formula1='"Base,Conservative,EV_Growth,Volume_Only"', allow_blank=False)
+    ws_assump.add_data_validation(dv)
+    dv.add("B2")
+    for r in range(3, 9):
+        ws_assump[f"B{r}"] = f"=INDEX(C{r}:F{r}, 1, MATCH($B$2, $C$1:$F$1, 0))"
+
+    # 2. Живі формули на аркуші Regional_Model (EV 2025, Composite_Score, STO_Tier)
     ws_reg = wb["Regional_Model"]
     last_row = len(reg_all) + 1
-
-    ws_reg["L1"] = "Composite_Score"
-    ws_reg["M1"] = "STO_Tier"
+    ws_reg["M1"] = "Composite_Score"
+    ws_reg["N1"] = "STO_Tier"
     for r in range(2, last_row + 1):
-        # Нормований композитний скор (0..100) із посиланнями на ваги у Assumptions!B5:B7
-        ws_reg[f"L{r}"] = (
+        ws_reg[f"K{r}"] = f"=IF(I{r}>0, J{r}/I{r}*100, 0)"
+        ws_reg[f"K{r}"].number_format = "0.00"
+        ws_reg[f"M{r}"] = (
             f"=ROUND(100*("
-            f"Assumptions!$B$5*(F{r}/MAX($F$2:$F${last_row})) + "
-            f"Assumptions!$B$6*(H{r}/MAX($H$2:$H${last_row})) + "
-            f"Assumptions!$B$7*(J{r}/MAX($J$2:$J${last_row}))"
+            f"Assumptions!$B$6*(F{r}/MAX($F$2:$F${last_row})) + "
+            f"Assumptions!$B$7*(H{r}/MAX($H$2:$H${last_row})) + "
+            f"Assumptions!$B$8*(K{r}/MAX($K$2:$K${last_row}))"
             f"), 2)"
         )
-        # Категорія пріоритету із посиланнями на пороги у Assumptions!B2:B4
-        ws_reg[f"M{r}"] = (
-            f'=IF(AND(F{r}>=Assumptions!$B$2, J{r}>=Assumptions!$B$4), "Tier 1 (Priority)", '
-            f'IF(F{r}>=Assumptions!$B$3, "Tier 2 (Secondary)", "Tier 3 (Monitor)"))'
+        ws_reg[f"N{r}"] = (
+            f'=IF(AND(F{r}>=Assumptions!$B$3, K{r}>=Assumptions!$B$5), "Tier 1 (Priority)", '
+            f'IF(F{r}>=Assumptions!$B$4, "Tier 2 (Secondary)", "Tier 3 (Monitor)"))'
         )
 
+    # 3. Формули звірки на Data_Reconciliation
     ws_rec = wb["Data_Reconciliation"]
     ws_rec["D1"] = "Difference"
     ws_rec["E1"] = "Status"
@@ -182,6 +200,7 @@ if __name__ == "__main__":
     base = Path(__file__).resolve().parents[2]
     build_excel_workbook(
         base / "data" / "processed" / "fact_registrations.parquet",
+        base / "docs" / "sql_region_reference.csv",
         base / "excel" / "data_audit_and_scenarios.xlsx",
     )
     print("Excel workbook created: excel/data_audit_and_scenarios.xlsx")
