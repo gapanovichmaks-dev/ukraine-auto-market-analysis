@@ -1,7 +1,9 @@
 from pathlib import Path
+import numpy as np
 import pandas as pd
-from src.pipeline.load_clean import clean_chunk, clean_vin, map_fuel_group
+from src.pipeline.load_clean import clean_capacity, clean_chunk, clean_vin, map_fuel_group
 from src.pipeline.validate import validate_dataframe
+from src.analysis.fleet_segments import assign_value_segment, normalize_model
 
 
 def test_fuel_mapping():
@@ -12,15 +14,23 @@ def test_fuel_mapping():
 
 def test_vin_validation():
     vins = pd.Series([
-        "WVWZZZ3CZWE123456",  # валідний 17 символів
-        "00000000000000000",  # заглушка з нулів
-        "JT12345",            # занадто короткий
-        "ВІДСУТНІЙ",          # текстова заглушка
-        "WBAZZZ1234567890I",  # містить заборонену літеру I
+        "WVWZZZ3CZWE123456",  # valid 17-char ISO 3779 VIN
+        "00000000000000000",  # all-zero placeholder
+        "JT12345",            # too short
+        "ВІДСУТНІЙ",          # text placeholder
+        "WBAZZZ1234567890I",  # forbidden letter I
     ])
     cleaned = clean_vin(vins)
     assert cleaned.iloc[0] == "WVWZZZ3CZWE123456"
     assert cleaned.iloc[1:].isna().all()
+
+
+def test_clean_capacity():
+    raw = pd.Series(["1998", "1560,0", "0", "", "N/A", None, np.nan])
+    cleaned = clean_capacity(raw)
+    assert cleaned.iloc[0] == 1998
+    assert cleaned.iloc[1] == 1560
+    assert cleaned.iloc[2:].isna().all()
 
 
 def test_clean_chunk_koatuu_leading_zero_and_short_date():
@@ -37,9 +47,9 @@ def test_clean_chunk_koatuu_leading_zero_and_short_date():
     })
     cleaned = clean_chunk(sample)
     assert len(cleaned) == 2
-    assert cleaned.iloc[0]["region_code"] == "05"  # Вінницька область (ведучий нуль відновлено)
-    assert cleaned.iloc[1]["region_code"] == "07"  # Волинська область
-    assert cleaned.iloc[1]["reg_year"] == 2023     # Короткий формат дати %d.%m.%y розпізнано
+    assert cleaned.iloc[0]["region_code"] == "05"  # Vinnytsia leading zero restored
+    assert cleaned.iloc[1]["region_code"] == "07"  # Volyn region code
+    assert cleaned.iloc[1]["reg_year"] == 2023     # Short date format %d.%m.%y parsed
     assert cleaned.iloc[1]["car_age_at_deal"] == 8
 
 
@@ -66,3 +76,34 @@ def test_validate_dataframe_with_reference(tmp_path: Path):
     )
     res = validate_dataframe(df, ref_csv)
     assert all(res.values())
+
+
+def test_normalize_model():
+    brands = pd.Series(["TOYOTA", "TOYOTA", "TOYOTA", "RENAULT", "HONDA"])
+    models = pd.Series([
+        "RAV-4 HYBRID",
+        "LAND CRUISER PRADO 150",
+        "LAND CRUISER 200",
+        "MEGANE SCENIC",
+        "CR-V LX",
+    ])
+    cleaned = list(normalize_model(brands, models))
+    assert cleaned == ["RAV4", "LAND CRUISER PRADO", "LAND CRUISER", "SCENIC", "CR-V"]
+
+
+def test_assign_value_segment():
+    brands = pd.Series(["BMW", "BMW", "TOYOTA", "TOYOTA", "VOLKSWAGEN", "ВАЗ", "VOLKSWAGEN"])
+    models = pd.Series(["X5", "X5", "LAND CRUISER", "YARIS", "CADDY", "2106", "PASSAT"])
+    ages = pd.Series([5, 15, 6, 6, 5, 10, 17])
+    caps = pd.Series([2993, 2993, 4461, 1329, 19684, 1568, 1968])
+
+    segments = list(assign_value_segment(brands, models, ages, caps))
+    assert segments == [
+        "1. Premium & Upper (High Check)",   # fresh premium
+        "2. Aging Premium (13+ yrs)",        # old premium
+        "1. Premium & Upper (High Check)",   # flagship mass-market SUV
+        "3. Core Mass-Market (0-15 yrs)",    # compact mass-market
+        "3. Core Mass-Market (0-15 yrs)",    # outlier capacity (>8000 cc) ignored
+        "4. Budget & Legacy (16+ / Economy)",# legacy budget brand
+        "4. Budget & Legacy (16+ / Economy)",# mass-market 16+ yrs
+    ]

@@ -22,7 +22,7 @@ def map_fuel_group(series: pd.Series) -> pd.Series:
 
 def clean_vin(series: pd.Series) -> pd.Series:
     s = series.fillna("").astype(str).str.strip().str.upper()
-    # Оставляем только стандартные 17-значные VIN без заглушек и повторяющихся нулей
+    # Keep only ISO 3779 17-character VINs without placeholders or all-zero strings
     is_valid = (
         (s.str.len() == 17)
         & (~s.isin(INVALID_VINS))
@@ -30,6 +30,15 @@ def clean_vin(series: pd.Series) -> pd.Series:
         & (s.str.fullmatch(r"[A-HJ-NPR-Z0-9]{17}"))
     )
     return s.where(is_valid, np.nan)
+
+
+def clean_capacity(series: pd.Series) -> pd.Series:
+    # Parse engine displacement (cc); convert zeros and invalid values to NA (e.g., EVs)
+    num = pd.to_numeric(
+        series.astype("object").fillna("").astype(str).str.strip().str.replace(",", ".", regex=False),
+        errors="coerce",
+    )
+    return num.where(num > 0).round().astype("Int64")
 
 
 def clean_chunk(df: pd.DataFrame) -> pd.DataFrame:
@@ -57,20 +66,19 @@ def clean_chunk(df: pd.DataFrame) -> pd.DataFrame:
     reg_dt = reg_dt.loc[valid]
     make_year = make_year.loc[valid].astype(np.int16)
 
-    # Убираем возможное '.0' при чтении чисел и дополняем ведущими нулями до 10 знаков
-    koatuu = (
-        df["reg_addr_koatuu"]
-        .fillna("")
-        .astype(str)
-        .str.strip()
-        .str.replace(r"\.0$", "", regex=True)
-        .str.zfill(10)
-    )
+    # Strip trailing '.0' from numeric casts and restore leading zeros for 10-digit KOATUU codes
+    koatuu = df["reg_addr_koatuu"].fillna("").astype(str).str.strip().str.replace(r"\.0$", "", regex=True).str.zfill(10)
     region_code = koatuu.str[:2]
     person_raw = df["person"].fillna("P").astype(str).str.strip().str.upper()
     person_type = np.where(person_raw.isin(["P", "J"]), person_raw, "P")
 
     car_age_at_deal = np.maximum(0, reg_dt.dt.year.astype(np.int16) - make_year)
+
+    model_raw = df["model"] if "model" in df.columns else pd.Series("", index=df.index)
+    model = model_raw.fillna("").astype(str).str.strip().str.upper()
+
+    capacity_raw = df["capacity"] if "capacity" in df.columns else pd.Series(pd.NA, index=df.index, dtype="object")
+    capacity = clean_capacity(capacity_raw)
 
     out = pd.DataFrame({
         "vin_clean": clean_vin(df["vin"]),
@@ -82,8 +90,10 @@ def clean_chunk(df: pd.DataFrame) -> pd.DataFrame:
         "fuel_id": map_fuel_group(df["fuel"]).astype(np.int8),
         "person_type": person_type,
         "brand": brand.loc[valid],
+        "model": model,
         "make_year": make_year,
         "car_age_at_deal": car_age_at_deal.astype(np.int16),
+        "capacity": capacity,
     })
     return out
 
@@ -93,7 +103,7 @@ def run_pipeline(raw_files: list[Path], output_path: Path, chunksize: int = 250_
     for file_path in raw_files:
         if not file_path.exists():
             continue
-        # Читаем все колонки как строки (dtype=str), чтобы не терялись ведущие нули КОАТУУ
+        # Read all columns as strings to preserve leading zeros in KOATUU codes
         for chunk in pd.read_csv(file_path, sep=";", encoding="utf-8", dtype=str, chunksize=chunksize):
             cleaned = clean_chunk(chunk)
             if not cleaned.empty:
@@ -112,4 +122,4 @@ if __name__ == "__main__":
     files = [base_dir / "raw_data" / f"{y}.csv" for y in years]
     out_file = base_dir / "data" / "processed" / "fact_registrations.parquet"
     df_clean = run_pipeline(files, out_file)
-    print(f"Готово. Строк: {len(df_clean)}")
+    print(f"Done. Rows: {len(df_clean):,}")

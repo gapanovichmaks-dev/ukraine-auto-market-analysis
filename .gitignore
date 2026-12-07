@@ -1,8 +1,9 @@
-raw_data/
-data/
+raw_data/processed/
+data/processed/
 *.csv
 !docs/sql_region_reference.csv
 !reports/*.csv
+!data/external/*.csv
 *.parquet
 __pycache__/
 *.py[cod]

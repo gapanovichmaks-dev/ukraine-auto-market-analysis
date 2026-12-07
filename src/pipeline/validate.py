@@ -52,7 +52,7 @@ def validate_dataframe(df: pd.DataFrame, ref_path: Path | None = None) -> dict[s
 
 
 def compute_unique_vin_fleet(df: pd.DataFrame) -> pd.DataFrame:
-    # Аналог SQL vw_unique_fleet_vin: последняя регистрация на каждый валидный VIN
+    # Mirror SQL vw_unique_fleet_vin: latest registration per valid VIN
     df_vin = df[df["vin_clean"].notna()].copy()
     df_vin["row_order"] = range(len(df_vin))
     df_vin = df_vin.sort_values(["reg_date", "row_order"], ascending=[False, False])
