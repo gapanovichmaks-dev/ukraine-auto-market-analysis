@@ -208,51 +208,63 @@
 ukraine-auto-market-analysis/
 ├── .github/
 │   └── workflows/
-│       └── tests.yml                     # CI-перевірка юніт-тестів Python (pytest)
+│       └── tests.yml                             # CI-перевірка юніт-тестів Python (pytest)
+├── data/
+│   └── external/
+│       └── osm_sto_pilot.csv                     # Кеш зрізу СТО з OpenStreetMap (11 регіонів)
 ├── sql/
-│   ├── 01_create_tables_and_load.sql     # Створення БД та завантаження сирих CSV
-│   ├── 02_data_cleaning_and_model.sql    # Очищення КОАТУУ, валідація VIN, Star Schema
-│   ├── 03_market_and_regional_kpi.sql    # Регіональні KPI, вікові сегменти, B2B/B2C
-│   ├── 04_trends_and_ev_analysis.sql     # Динаміка пального, EV, YoY, сезонність
-│   ├── 05_create_powerbi_view.sql        # Вітрини vw_powerbi_fact та vw_unique_fleet_vin
-│   └── 06_data_quality_checks.sql        # QA-перевірки повноти, дублів, пального та VIN
+│   ├── 01_create_tables_and_load.sql             # Створення БД та завантаження сирих CSV
+│   ├── 02_data_cleaning_and_model.sql            # Очищення КОАТУУ, валідація VIN, Star Schema
+│   ├── 03_market_and_regional_kpi.sql            # Регіональні KPI, вікові сегменти, B2B/B2C
+│   ├── 04_trends_and_ev_analysis.sql             # Динаміка пального, EV, YoY, сезонність
+│   ├── 05_create_powerbi_view.sql                # Вітрини vw_powerbi_fact та vw_unique_fleet_vin
+│   └── 06_data_quality_checks.sql                # QA-перевірки повноти, дублів, пального та VIN
 ├── src/
 │   ├── pipeline/
-│   │   ├── constants.py                  # Довідник 27 регіонів України (коди КОАТУУ)
-│   │   ├── load_clean.py                 # Потокове (chunked) очищення 10,65 млн рядків -> Parquet
-│   │   ├── validate.py                   # Автоматична звірка 27 регіонів і VIN (SQL <-> Python)
-│   │   └── export_excel.py               # Генерація Excel-моделі з INDEX/MATCH та формулами
+│   │   ├── constants.py                          # Довідник 27 регіонів України (коди КОАТУУ)
+│   │   ├── load_clean.py                         # Потокове (chunked) очищення 10,65 млн рядків -> Parquet
+│   │   ├── validate.py                           # Автоматична звірка 27 регіонів і VIN (SQL <-> Python)
+│   │   └── export_excel.py                       # Генерація Excel-моделі з INDEX/MATCH та формулами
 │   ├── analysis/
-│   │   └── run_analysis.py               # EDA, B2B-декомпозиція, скоринг СТО, бектест і прогноз EV
+│   │   ├── run_analysis.py                       # EDA, B2B-декомпозиція, скоринг СТО, бектест і прогноз EV
+│   │   ├── fleet_segments.py                     # Сегментація парку за 4 групами та тренд EV vs гібриди
+│   │   └── competition_pilot.py                  # Пілот конкуренції СТО за даними OpenStreetMap (11 регіонів)
 │   └── tests/
-│       └── test_pipeline.py              # Юніт-тести (pytest) на КОАТУУ, VIN, дати та звірку
+│       └── test_pipeline.py                      # Юніт-тести (pytest) на КОАТУУ, VIN, дати, capacity та звірку
 ├── reports/
-│   ├── eda_regions.csv                   # Зведені регіональні показники (27 областей)
-│   ├── kyiv_b2b_breakdown.csv            # Декомпозиція віку (Київ vs Львівська vs Решта)
-│   ├── sto_scoring_sensitivity.csv       # Скоринг регіонів і стійкість у 4 сценаріях
-│   ├── sto_rank_correlations.csv         # Кореляція Спірмена та перетин Топ-5
-│   ├── ev_monthly_history.csv            # Помісячний ряд частки EV (2021–2025)
-│   ├── ev_backtest_comparison.csv        # Порівняння 5 моделей бектесту на 2025 р.
-│   ├── ev_forecast_2026_scenarios.csv    # Сценарний коридор EV на 2026 р.
+│   ├── eda_regions.csv                           # Зведені регіональні показники (27 областей)
+│   ├── kyiv_b2b_breakdown.csv                    # Декомпозиція віку (Київ vs Львівська vs Решта)
+│   ├── sto_scoring_sensitivity.csv               # Скоринг регіонів і стійкість у 4 сценаріях
+│   ├── sto_rank_correlations.csv                 # Кореляція Спірмена та перетин Топ-5
+│   ├── ev_monthly_history.csv                    # Помісячний ряд частки EV (2021–2025)
+│   ├── ev_backtest_comparison.csv                # Порівняння 5 моделей бектесту на 2025 р.
+│   ├── ev_forecast_2026_scenarios.csv            # Сценарний коридор EV на 2026 р.
+│   ├── national_vehicle_segments_vin.csv         # Національна структура унікального парку за 4 сегментами
+│   ├── regional_segments_vin.csv                 # Регіональний розподіл сегментів платоспроможності
+│   ├── regional_top_brands_models.csv            # Регіональні матриці брендів і моделей
+│   ├── electrified_yearly_trend.csv              # Річна динаміка чистих EV та гібридів (HEV/PHEV)
+│   ├── sto_competition_pilot_osm.csv             # Пілот попиту та пропозиції СТО (11 регіонів OSM)
 │   └── figures/
 │       ├── py_01_deals_vs_vin_fleet.png
 │       ├── py_02_sto_scoring_sensitivity.png
-│       └── py_03_ev_seasonality_forecast_2026.png
+│       ├── py_03_ev_seasonality_forecast_2026.png
+│       ├── py_04_regional_vehicle_segments.png
+│       ├── py_05_electrified_ev_vs_hybrid.png
+│       └── py_06_sto_competition_pilot.png
 ├── excel/
-│   └── data_audit_and_scenarios.xlsx     # Жива сценарна книга Excel (5 аркушів)
+│   └── data_audit_and_scenarios.xlsx             # Жива сценарна книга Excel (5 аркушів)
 ├── dashboard/
 │   └── ukraine_auto_market_dashboard.pbix
 ├── docs/
-│   ├── data_dictionary.md                # Словник даних і кодів операцій МВС
-│   └── sql_region_reference.csv          # Еталонна вигрузка по 27 регіонах із MySQL
+│   ├── data_dictionary.md                        # Словник даних і кодів операцій МВС
+│   └── sql_region_reference.csv                  # Еталонна вигрузка по 27 регіонах із MySQL
 ├── screenshots/
-│   ├── 01_executive_overview.png         # Скріншот Power BI: огляд ринку
-│   └── 02_sto_expansion_regions.png      # Скріншот Power BI: регіональний потенціал СТО
-├── ukraine_auto_market_dashboard.pdf     # Експорт дашборду Power BI у PDF
+│   ├── 01_executive_overview.png                 # Скріншот Power BI: огляд ринку
+│   └── 02_sto_expansion_regions.png              # Скріншот Power BI: регіональний потенціал СТО
+├── ukraine_auto_market_dashboard.pdf             # Експорт дашборду Power BI у PDF
 ├── .gitignore
 ├── requirements.txt
 └── LICENSE
-```
 
 ### Як відтворити проєкт локально
 
