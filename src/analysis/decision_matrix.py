@@ -3,6 +3,9 @@ import json
 from pathlib import Path
 import urllib.request
 
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
@@ -47,6 +50,17 @@ WHERE {
 }
 GROUP BY ?s
 """
+
+PRIORITY_V2_MAP = {
+    "46": (1, "Хвиля 1A"),
+    "80": (2, "Хвиля 1A"),
+    "32": (3, "Хвиля 1B"),
+    "51": (4, "Хвиля 2A"),
+    "12": (5, "Хвиля 2B"),
+    "56": (6, "Резерв"),
+    "63": (7, "Відкладено"),
+    "05": (8, "Відкладено"),
+}
 
 
 def fetch_reference_pois(cache_path: Path, refresh: bool = False) -> pd.DataFrame:
@@ -129,25 +143,36 @@ def fetch_reference_pois(cache_path: Path, refresh: bool = False) -> pd.DataFram
     return ref_df
 
 
-def main() -> None:
-    pd.set_option("display.width", 140)
-    pd.set_option("display.max_columns", 20)
+def build_decision_matrix(
+    comp: pd.DataFrame,
+    ref_pois: pd.DataFrame,
+    segs: pd.DataFrame,
+    scores: pd.DataFrame,
+) -> pd.DataFrame:
+    """Merge demand scoring, fleet segments, OSM STOs and dual reference POI benchmarks."""
+    comp_df = comp.copy()
+    ref_df = ref_pois.copy()
+    scores_df = scores.copy()
 
-    base = Path(__file__).resolve().parents[2]
-    reports_dir = base / "reports"
-    ref_cache = base / "data" / "external" / "osm_reference_pois.csv"
+    for df in (comp_df, ref_df):
+        df["region_code"] = df["region_code"].astype(str).str.zfill(2)
 
-    ref_pois = fetch_reference_pois(ref_cache)
-    comp = pd.read_csv(reports_dir / "sto_competition_pilot_osm.csv", dtype={"region_code": str})
-    comp["region_code"] = comp["region_code"].str.zfill(2)
-
-    segs = pd.read_csv(reports_dir / "regional_segments_vin.csv")
-    scores = pd.read_csv(reports_dir / "sto_scoring_sensitivity.csv", dtype={"region_code": str})
-    scores["region_code"] = scores["region_code"].str.zfill(2)
+    scores_df = scores_df.rename(
+        columns={
+            "score_Base": "base_score",
+            "tier1_stability": "tier1_hits",
+            "tier_group": "tier1_group",
+        }
+    )
+    if "region_code" in scores_df.columns:
+        scores_df["region_code"] = scores_df["region_code"].astype(str).str.zfill(2)
+        score_join_key = "region_code"
+    else:
+        score_join_key = "region_name"
 
     merged = (
-        comp.merge(
-            ref_pois[["region_code", "osm_fuel_total", "osm_supermarket_total"]],
+        comp_df.merge(
+            ref_df[["region_code", "osm_fuel_total", "osm_supermarket_total"]],
             on="region_code",
             how="left",
         )
@@ -168,15 +193,15 @@ def main() -> None:
             how="left",
         )
         .merge(
-            scores[["region_code", "score_Base", "tier1_hits", "tier1_group"]].rename(
-                columns={"score_Base": "base_score"}
-            ),
-            on="region_code",
+            scores_df[[score_join_key, "base_score", "tier1_hits", "tier1_group"]],
+            on=score_join_key,
             how="left",
         )
     )
 
-    merged["commercial_share_pct"] = (merged["premium_upper_pct"] + merged["core_mass_pct"]).round(2)
+    merged["commercial_share_pct"] = (
+        merged["premium_upper_pct"] + merged["core_mass_pct"]
+    ).round(2)
     merged["sto_per_100_fuel"] = (
         merged["osm_sto_total"] / merged["osm_fuel_total"].replace(0, np.nan) * 100.0
     ).round(1)
@@ -185,50 +210,167 @@ def main() -> None:
     ).round(1)
 
     sm_per_10k = merged["osm_supermarket_total"] / (merged["unique_vins"] / 10_000.0)
-    merged["osm_coverage_idx"] = (sm_per_10k / sm_per_10k.median()).round(2)
-    merged["adj_target_8_15_per_sto"] = (
-        merged["target_8_15_per_sto"] * merged["osm_coverage_idx"]
-    ).round(0)
+    fuel_per_10k = merged["osm_fuel_total"] / (merged["unique_vins"] / 10_000.0)
+    merged["osm_sm_coverage_idx"] = (sm_per_10k / sm_per_10k.median()).round(2)
+    merged["osm_fuel_coverage_idx"] = (fuel_per_10k / fuel_per_10k.median()).round(2)
 
-    merged = merged.sort_values("base_score", ascending=False).reset_index(drop=True)
+    # Dual relative pressure index vs pilot median (>1.0 = fewer STOs per reference POI than median)
+    sm_pressure = merged["sto_per_100_supermarkets"].median() / merged["sto_per_100_supermarkets"]
+    fuel_pressure = merged["sto_per_100_fuel"].median() / merged["sto_per_100_fuel"]
+    merged["dual_supply_gap_idx"] = ((sm_pressure + fuel_pressure) / 2.0).round(2)
+
+    merged["priority_order_v2"] = merged["region_code"].map(
+        lambda c: PRIORITY_V2_MAP.get(c, (99, "Поза шорт-листом"))[0]
+    )
+    merged["priority_v2"] = merged["region_code"].map(
+        lambda c: PRIORITY_V2_MAP.get(c, (99, "Поза шорт-листом"))[1]
+    )
+
+    merged = merged.sort_values(
+        ["priority_order_v2", "base_score"], ascending=[True, False]
+    ).reset_index(drop=True)
+    return merged
+
+
+def plot_competition_dual_benchmark(merged: pd.DataFrame, out_path: Path) -> None:
+    """Plot raw OSM STO load vs dual relative benchmarks (supermarkets & fuel stations)."""
+    df = merged.sort_values("target_8_15_per_sto", ascending=True).reset_index(drop=True)
+    y = np.arange(len(df))
+
+    fig, (ax1, ax2) = plt.subplots(
+        1, 2, figsize=(15, 7.2), sharey=True, gridspec_kw={"width_ratios": [1.0, 1.15]}
+    )
+    fig.patch.set_facecolor("white")
+
+    # Panel 1: Raw OSM load
+    raw_colors = [
+        "#1f77b4" if r in ("Львівська", "м. Київ", "Одеська") else "#94a3b8"
+        for r in df["region_name"]
+    ]
+    bars = ax1.barh(y, df["target_8_15_per_sto"], height=0.62, color=raw_colors, alpha=0.9)
+    med_raw = df["target_8_15_per_sto"].median()
+    ax1.axvline(
+        med_raw,
+        color="#334155",
+        linestyle="--",
+        linewidth=1.1,
+        label=f"Медіана: {med_raw:.0f}",
+    )
+    for bar, val in zip(bars, df["target_8_15_per_sto"]):
+        ax1.text(val + 10, bar.get_y() + bar.get_height() / 2, f"{val:.0f}", va="center", fontsize=9)
+    ax1.set_yticks(y)
+    ax1.set_yticklabels(df["region_name"], fontsize=10)
+    ax1.set_xlim(0, df["target_8_15_per_sto"].max() * 1.16)
+    ax1.set_xlabel("Унікальних VIN (8–15 р.) на 1 СТО в OSM (сирі дані)", fontsize=10)
+    ax1.set_title(
+        "A. Сире навантаження OSM\n(чутливе до повноти картографування)",
+        fontsize=11,
+        fontweight="bold",
+    )
+    ax1.grid(axis="x", linestyle=":", alpha=0.5)
+    ax1.spines["top"].set_visible(False)
+    ax1.spines["right"].set_visible(False)
+    ax1.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), frameon=True, fontsize=9)
+
+    # Panel 2: Dual relative density (STOs per 100 supermarkets vs STOs per 100 fuel stations)
+    h = 0.36
+    b1 = ax2.barh(
+        y + h / 2,
+        df["sto_per_100_supermarkets"],
+        height=h,
+        color="#0f766e",
+        alpha=0.9,
+        label="СТО / 100 супермаркетів",
+    )
+    b2 = ax2.barh(
+        y - h / 2,
+        df["sto_per_100_fuel"],
+        height=h,
+        color="#d97706",
+        alpha=0.88,
+        label="СТО / 100 АЗС",
+    )
+    for bar, val in zip(b1, df["sto_per_100_supermarkets"]):
+        ax2.text(
+            val + 2.2,
+            bar.get_y() + bar.get_height() / 2,
+            f"{val:.1f}",
+            va="center",
+            fontsize=8.5,
+            color="#0f766e",
+        )
+    for bar, val in zip(b2, df["sto_per_100_fuel"]):
+        ax2.text(
+            val + 2.2,
+            bar.get_y() + bar.get_height() / 2,
+            f"{val:.1f}",
+            va="center",
+            fontsize=8.5,
+            color="#b45309",
+        )
+
+    ax2.set_xlim(
+        0,
+        max(df["sto_per_100_fuel"].max(), df["sto_per_100_supermarkets"].max()) * 1.17,
+    )
+    ax2.set_xlabel("Відносна щільність СТО (нижче значення = менша конкуренція)", fontsize=10)
+    ax2.set_title(
+        "B. Контроль OSM bias через 2 референси\n(Одеса: мінімум за обома; Київ/Вінниця: ефект урбанізації)",
+        fontsize=11,
+        fontweight="bold",
+    )
+    ax2.grid(axis="x", linestyle=":", alpha=0.5)
+    ax2.spines["top"].set_visible(False)
+    ax2.spines["right"].set_visible(False)
+    ax2.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=2, frameon=True, fontsize=9)
+
+    fig.suptitle(
+        "Пілот конкуренції СТО (OpenStreetMap, 11 регіонів): сирі дані vs подвійний референс-контроль",
+        fontsize=13,
+        fontweight="bold",
+        y=0.98,
+    )
+    plt.tight_layout(rect=[0, 0.08, 1, 0.94])
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved updated chart: {out_path}")
+
+
+def main() -> None:
+    pd.set_option("display.width", 140)
+    pd.set_option("display.max_columns", 20)
+
+    base = Path(__file__).resolve().parents[2]
+    reports_dir = base / "reports"
+    ref_cache = base / "data" / "external" / "osm_reference_pois.csv"
+
+    ref_pois = fetch_reference_pois(ref_cache)
+    comp = pd.read_csv(reports_dir / "sto_competition_pilot_osm.csv", dtype={"region_code": str})
+    segs = pd.read_csv(reports_dir / "regional_segments_vin.csv")
+    scores = pd.read_csv(reports_dir / "sto_scoring_sensitivity.csv", dtype={"region_code": str})
+
+    merged = build_decision_matrix(comp, ref_pois, segs, scores)
+
     out_csv = reports_dir / "sto_decision_matrix_v2.csv"
     merged.to_csv(out_csv, index=False)
+    plot_competition_dual_benchmark(
+        merged, reports_dir / "figures" / "py_06_sto_competition_pilot.png"
+    )
 
-    print("\n=== TABLE 1: SCORE, FLEET SEGMENTS & ELECTRIFICATION ===")
-    cols1 = [
+    cols = [
+        "priority_v2",
         "region_name",
         "base_score",
         "tier1_hits",
-        "premium_upper_pct",
-        "aging_premium_pct",
-        "core_mass_pct",
-        "budget_legacy_pct",
-        "ev_share_2025_pct",
-        "hybrid_share_2025_pct",
-    ]
-    print(merged[cols1].to_string(index=False))
-
-    print("\n=== TABLE 2: OSM COMPETITION & COVERAGE NORMALIZATION ===")
-    cols2 = [
-        "region_name",
-        "osm_sto_total",
+        "commercial_share_pct",
         "target_8_15_per_sto",
-        "osm_fuel_total",
-        "sto_per_100_fuel",
-        "osm_supermarket_total",
         "sto_per_100_supermarkets",
-        "osm_coverage_idx",
-        "adj_target_8_15_per_sto",
+        "sto_per_100_fuel",
+        "dual_supply_gap_idx",
     ]
-    print(merged[cols2].to_string(index=False))
-
-    val_path = reports_dir / "validation_summary.csv"
-    if val_path.exists():
-        print("\n=== validation_summary.csv ===")
-        print(pd.read_csv(val_path).to_string(index=False))
-
-    print("\n=== CSV files in reports/ ===")
-    print(", ".join(p.name for p in sorted(reports_dir.glob("*.csv"))))
+    print("\n=== INTEGRATED DECISION MATRIX (v2.0) ===")
+    print(merged[cols].to_string(index=False))
 
 
 if __name__ == "__main__":
