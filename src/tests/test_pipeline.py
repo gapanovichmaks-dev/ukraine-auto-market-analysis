@@ -4,6 +4,7 @@ import pandas as pd
 from src.pipeline.load_clean import clean_capacity, clean_chunk, clean_vin, map_fuel_group
 from src.pipeline.validate import validate_dataframe
 from src.analysis.fleet_segments import assign_value_segment, normalize_model
+from src.analysis.decision_matrix import build_decision_matrix
 
 
 def test_fuel_mapping():
@@ -107,3 +108,57 @@ def test_assign_value_segment():
         "4. Budget & Legacy (16+ / Economy)",# legacy budget brand
         "4. Budget & Legacy (16+ / Economy)",# mass-market 16+ yrs
     ]
+
+
+def _decision_matrix_inputs():
+    comp = pd.DataFrame({
+        "region_code": [1, 2],
+        "region_name": ["Alpha", "Beta"],
+        "osm_sto_total": [10, 20],
+        "unique_vins": [1000, 1000],
+    })
+    ref_pois = pd.DataFrame({
+        "region_code": [1, 2],
+        "osm_fuel_total": [20, 80],
+        "osm_supermarket_total": [10, 40],
+    })
+    segs = pd.DataFrame({
+        "region_name": ["Alpha", "Beta"],
+        "premium_upper_pct": [12.345, 30.0],
+        "aging_premium_pct": [1.0, 2.0],
+        "core_mass_pct": [34.567, 20.0],
+        "budget_legacy_pct": [3.0, 4.0],
+        "ev_share_2025_pct": [0.1, 0.2],
+        "hybrid_share_2025_pct": [0.3, 0.4],
+        "electrified_2025_pct": [0.4, 0.6],
+    })
+    scores = pd.DataFrame({
+        "region_code": [1, 2],
+        "score_Base": [10, 20],
+        "tier1_stability": [1, 2],
+        "tier_group": ["A", "B"],
+    })
+    return comp, ref_pois, segs, scores
+
+
+def test_build_decision_matrix_zero_pads_region_codes():
+    result = build_decision_matrix(*_decision_matrix_inputs())
+    regions = result.set_index("region_code")
+
+    assert set(regions.index) == {"01", "02"}
+    assert regions.loc["01", "osm_fuel_total"] == 20
+    assert regions.loc["01", "base_score"] == 10
+
+
+def test_build_decision_matrix_calculates_commercial_share_pct():
+    result = build_decision_matrix(*_decision_matrix_inputs()).set_index("region_code")
+
+    assert result.loc["01", "commercial_share_pct"] == 46.91
+    assert result.loc["02", "commercial_share_pct"] == 50.0
+
+
+def test_build_decision_matrix_calculates_dual_supply_gap_idx():
+    result = build_decision_matrix(*_decision_matrix_inputs()).set_index("region_code")
+
+    assert result.loc["01", "dual_supply_gap_idx"] == 0.75
+    assert result.loc["02", "dual_supply_gap_idx"] == 1.5
