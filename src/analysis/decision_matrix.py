@@ -315,7 +315,7 @@ def plot_competition_dual_benchmark(merged: pd.DataFrame, out_path: Path) -> Non
     )
     ax2.set_xlabel("Відносна щільність СТО (нижче значення = менша конкуренція)", fontsize=10)
     ax2.set_title(
-        "B. Контроль OSM bias через 2 референси\n(Одеса: мінімум за обома; Київ/Вінниця: ефект урбанізації)",
+        "B. Контроль OSM bias через 2 референси\n(Одеса: мінімум серед цільових; Київ: ефект урбанізації)",
         fontsize=11,
         fontweight="bold",
     )
