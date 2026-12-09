@@ -162,16 +162,20 @@ def run_segment_analysis(df: pd.DataFrame, tables_dir: Path, figures_dir: Path) 
     reg_summary = reg_summary.join(elec_2025).sort_values("unique_vins", ascending=False).reset_index()
     reg_summary.to_csv(tables_dir / "regional_segments_vin.csv", index=False)
 
-    # 3. Top-5 brands and Top-5 normalized models for Top-8 regions (parts & scanner matrix)
-    top8_regions = reg_summary.head(8)["region_name"].tolist()
+    # 3. Top-5 brands and Top-5 normalized models for all regions (parts & scanner matrix)
+    TOP_N = 10
+    all_regions = reg_summary["region_name"].tolist()
     fleet["brand_model"] = fleet["brand"].astype(str) + " " + fleet["model_clean"].astype(str)
     top_rows = []
-    for region in top8_regions:
+    for region in all_regions:
         sub = fleet[fleet["region_name"] == region]
         n_reg = len(sub)
-        top_brands = sub["brand"].value_counts().head(5)
-        top_models = sub["brand_model"].value_counts().head(5)
-        for rank in range(1, 6):
+        if n_reg == 0:
+            continue
+        top_brands = sub["brand"].value_counts().head(TOP_N)
+        top_models = sub["brand_model"].value_counts().head(TOP_N)
+        n_items = min(TOP_N, len(top_brands), len(top_models))
+        for rank in range(1, n_items + 1):
             b_name = top_brands.index[rank - 1]
             b_cnt = int(top_brands.iloc[rank - 1])
             m_name = top_models.index[rank - 1]
@@ -283,7 +287,7 @@ def run_segment_analysis(df: pd.DataFrame, tables_dir: Path, figures_dir: Path) 
     print("\n=== 3. Yearly EV + Hybrid Trend (2021-2025) ===")
     print(yr.to_string(index=False))
     print("\n=== 4. Top-3 Models in Top-5 Priority Regions ===")
-    top5_names = top8_regions[:5]
+    top5_names = all_regions[:5]
     print(
         top_bm_df[top_bm_df["region_name"].isin(top5_names) & (top_bm_df["rank"] <= 3)][
             ["region_name", "rank", "top_brand", "brand_share_pct", "top_model", "model_share_pct"]

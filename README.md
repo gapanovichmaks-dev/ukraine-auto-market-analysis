@@ -267,7 +267,7 @@ ukraine-auto-market-analysis/
 │   ├── validation_summary.csv            # Підсумок автозвірки Python ↔ SQL та валідації VIN
 │   ├── national_vehicle_segments_vin.csv # Національний розподіл 4,24 млн VIN за 4 класами
 │   ├── regional_segments_vin.csv         # Регіональний розподіл класів авто та EV/Hybrid 2025
-│   ├── regional_top_brands_models.csv    # Матриця Топ-5 брендів і моделей по Топ-8 регіонах
+│   ├── regional_top_brands_models.csv    # Матриця Топ-10 брендів і моделей по всіх регіонах України
 │   ├── electrified_yearly_ev_vs_hybrid.csv # Річна динаміка чистих EV проти гібридів (2021–2025)
 │   ├── sto_competition_pilot_osm.csv     # Результати пілоту конкуренції СТО (11 регіонів)
 │   ├── sto_decision_matrix_v2.csv        # Інтегрована матриця рішень (v1.0 + v2.0 + подвійний контроль OSM)
